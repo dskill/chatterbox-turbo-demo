@@ -128,6 +128,7 @@ class ChatterboxTurboTTS:
         self.device = device
         self.conds = conds
         self.watermarker = perth.PerthImplicitWatermarker()
+        self._conds_cache = {}  # Cache for voice reference conditionals
 
     @classmethod
     def from_local(cls, ckpt_dir, device) -> 'ChatterboxTurboTTS':
@@ -190,7 +191,12 @@ class ChatterboxTurboTTS:
         if self.conds is not None:
             self.conds = self.conds.to(device)
         return self
-    
+
+    def _get_cache_key(self, wav_fpath, norm_loudness):
+        """Generate cache key from file path, mtime, size, and norm_loudness setting."""
+        stat = os.stat(wav_fpath)
+        return f"{wav_fpath}:{stat.st_mtime}:{stat.st_size}:{norm_loudness}"
+
     @classmethod
     def from_pretrained(cls, device) -> 'ChatterboxTurboTTS':
         # Check if MPS is available on macOS
@@ -224,6 +230,17 @@ class ChatterboxTurboTTS:
         return wav
 
     def prepare_conditionals(self, wav_fpath, exaggeration=0.5, norm_loudness=True):
+        # Check cache first
+        cache_key = self._get_cache_key(wav_fpath, norm_loudness)
+        if cache_key in self._conds_cache:
+            print(f"[CACHE HIT] Using cached voice conditionals for: {wav_fpath}")
+            self.conds = self._conds_cache[cache_key]
+            # Update exaggeration (though Turbo ignores it)
+            self.conds.t3.emotion_adv = exaggeration * torch.ones(1, 1, 1).to(self.device)
+            return
+
+        print(f"[CACHE MISS] Processing new voice reference: {wav_fpath}")
+
         ## Load and norm reference wav
         s3gen_ref_wav, _sr = librosa.load(wav_fpath, sr=S3GEN_SR)
 
@@ -253,6 +270,9 @@ class ChatterboxTurboTTS:
             emotion_adv=exaggeration * torch.ones(1, 1, 1),
         ).to(device=self.device)
         self.conds = Conditionals(t3_cond, s3gen_ref_dict)
+
+        # Cache the result
+        self._conds_cache[cache_key] = self.conds
 
     def generate(
         self,

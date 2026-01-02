@@ -3,11 +3,23 @@ import os
 import numpy as np
 import torch
 import gradio as gr
-import spaces
+try:
+    import spaces
+except ImportError:
+    # Mock spaces.GPU decorator for local development
+    class spaces:
+        @staticmethod
+        def GPU(func):
+            return func
 from chatterbox.tts_turbo import ChatterboxTurboTTS
 
+# Auto-detect device (MPS is slower than CPU for this model)
+if torch.cuda.is_available():
+    DEVICE = "cuda"
+else:
+    DEVICE = "cpu"
 
-MODEL = ChatterboxTurboTTS.from_pretrained("cuda" )
+MODEL = ChatterboxTurboTTS.from_pretrained(DEVICE)
 
 EVENT_TAGS = [
     "[clear throat]", "[sigh]", "[shush]", "[cough]", "[groan]",
@@ -101,7 +113,7 @@ def generate(
     return (MODEL.sr, wav.squeeze(0).cpu().numpy())
 
 
-with gr.Blocks(title="Chatterbox Turbo") as demo:
+with gr.Blocks(title="Chatterbox Turbo", css=CUSTOM_CSS) as demo:
     gr.Markdown("# ⚡ Chatterbox Turbo")
 
     with gr.Row():
@@ -163,6 +175,5 @@ with gr.Blocks(title="Chatterbox Turbo") as demo:
 if __name__ == "__main__":
     demo.queue().launch(
         mcp_server=True,
-        css=CUSTOM_CSS,
         ssr_mode=False
     )
